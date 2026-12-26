@@ -81,6 +81,18 @@ export function words(text: string): string[] {
     .map((w) => SYNONYMS[w] ?? w);
 }
 
+const MEALS = /\b(food|khana|breakfast|lunch|dinner|snacks?|spicy|teekha|thali|meal)\b/i;
+
+/** Whether a message holds something to search for: a dish or cuisine word from the catalogue, or a kind of meal. */
+export async function isSearchable(db: Queryable, message: string): Promise<boolean> {
+  if (MEALS.test(message)) return true;
+  const wanted = words(message).filter((w) => w.length > 2);
+  if (!wanted.length) return false;
+  const known = await db.query<{ t: string }>('SELECT DISTINCT d.name AS t FROM dishes d UNION SELECT cuisine FROM restaurants UNION SELECT name FROM restaurants');
+  const vocabulary = new Set(known.flatMap((k) => words(k.t)));
+  return wanted.some((w) => vocabulary.has(w));
+}
+
 /** Share of the wanted words found among the others, 0 to 1. */
 const share = (wanted: string[], among: string[]) =>
   wanted.filter((w) => among.some((h) => h === w || (w.length > 3 && h.startsWith(w)))).length / wanted.length;

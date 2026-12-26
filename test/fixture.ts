@@ -99,7 +99,7 @@ export async function connect(url: string, token: string) {
   };
 }
 
-type Step = { text: string } | { tool: string; input: Record<string, unknown> };
+type Step = { text: string } | { error: string } | { tool: string; input: Record<string, unknown> };
 
 /** A scripted model: each entry is one model step. Used to test the agent loop without a provider. */
 export function scripted(steps: Step[]) {
@@ -109,6 +109,7 @@ export function scripted(steps: Step[]) {
     doStream: async (options) => {
       prompts.push(options.prompt);
       const step = steps[n++] ?? { text: 'Script ended.' };
+      if ('error' in step) throw new Error(step.error);
       const body = 'text' in step
         ? [{ type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: step.text }, { type: 'text-end', id: 't' }]
         : [{ type: 'tool-call', toolCallId: `call_${n}`, toolName: step.tool, input: JSON.stringify(step.input) }];

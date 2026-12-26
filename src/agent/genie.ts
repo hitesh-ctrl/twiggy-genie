@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { dynamicTool, isStepCount, jsonSchema, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { dynamicTool, isStepCount, jsonSchema, streamText, ToolChoiceViolationError, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { Db } from '../db/index.ts';
@@ -8,13 +8,16 @@ import { AppError } from '../errors.ts';
 import { strictestDiet, type Diet } from '../commerce/policy.ts';
 import type { User } from '../commerce/users.ts';
 import { createMcpServer } from '../mcp/server.ts';
+import { isSearchable } from '../commerce/catalog.ts';
+import { amountsIn, findProblem } from './check.ts';
 import { costUsd } from './model.ts';
 import { instructions } from './prompt.ts';
-import { isPlainNo, isPlainYes, NO_CONSTRAINTS, readConstraints, wantsBill, type Constraints } from './understand.ts';
+import { asksForEdit, isPlainNo, isPlainYes, languageOf, NO_CONSTRAINTS, readConstraints, wantsBill, type Constraints } from './understand.ts';
 
 export type GenieEvent =
   | { type: 'conversation'; id: string }
   | { type: 'text'; delta: string }
+  | { type: 'retract' } // Remove all text of this turn so far: it did not match the facts.
   | { type: 'tool_start'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_end'; id: string; name: string; ok: boolean; ms: number; output: any }
   | { type: 'cart'; cart: any }
@@ -54,8 +57,16 @@ export async function chat(opts: {
     emit({ type: 'text', delta });
   };
 
+  const retract = () => {
+    reply = '';
+    parts.splice(0, parts.length, ...parts.filter((p) => (p as { type: string }).type !== 'text'));
+    emit({ type: 'retract' });
+  };
+
   let cartTouched = false;
   const state = convo.state;
+  // Amounts Genie may mention: from this message, the recent chat, and every tool result.
+  const amounts = amountsIn([message, recent(convo.messages), String(user.profile.budget)]);
 
   async function call(name: string, input: Record<string, unknown>, id: string = randomUUID()) {
     usage.tool_calls++;
@@ -70,6 +81,7 @@ export async function chat(opts: {
     } catch (e) {
       output = { error: { code: 'TOOL_FAILED', message: e instanceof Error ? e.message : 'The tool did not respond.' } };
     }
+    amountsIn(output, amounts);
     const ms = Date.now() - t;
     emit({ type: 'tool_end', id, name, ok, ms, output });
     parts.push({ type: 'tool', id, name, input, ok, ms, summary: ok ? undefined : output.error?.message });
@@ -105,7 +117,7 @@ export async function chat(opts: {
       state.pending = null;
       say('Okay, I have not ordered anything. Your cart is still here if you want to change it.');
     } else if (wantsBill(message)) {
-      await showBill(state, call, say);
+      await showBill(state, languageOf(message), call, say);
     } else {
       // A yes counts only as the direct answer to a preview. After any other message, a later
       // "yes" might answer some other question, so the order must be previewed again.
@@ -114,37 +126,70 @@ export async function chat(opts: {
       state.limits = readConstraints(message, state.limits);
       const before = await client.callTool({ name: 'view_cart', arguments: {} });
       const cart = before.structuredContent as any;
-      const result = streamText({
-        model: await opts.model(),
-        instructions: instructions(user, state.limits, describeCart(cart), waiting),
-        messages: [...recent(convo.messages), ...history],
-        tools: await modelTools(client, message, state, call),
-        stopWhen: isStepCount(config.llm.maxSteps),
-        temperature: 0.2,
-        maxRetries: 0, // model.ts already hands a busy call to the next model
-        abortSignal: opts.signal,
-        onError: () => {},
-      });
-      for await (const part of result.stream) {
-        if (part.type === 'text-delta') say(part.text);
-        else if (part.type === 'text-end') say('\n');
-        else if (part.type === 'error') throw part.error;
+      amountsIn(cart, amounts);
+      const tools = await modelTools(client, message, state, call);
+      const base = instructions(user, state.limits, describeCart(cart), waiting, languageOf(message));
+      // A request that names food must be looked up before it is answered.
+      let mustSearch = !waiting && (await isSearchable(db, message));
+      let correction = '';
+      for (let attempt = 0; ; attempt++) {
+        const result = streamText({
+          model: await opts.model(),
+          instructions: base + correction,
+          messages: [...recent(convo.messages), ...history],
+          tools,
+          prepareStep: ({ stepNumber }) => ({ toolChoice: mustSearch && stepNumber === 0 ? 'required' : 'auto' }),
+          stopWhen: isStepCount(config.llm.maxSteps),
+          temperature: 0.2,
+          maxRetries: 0, // model.ts already hands a busy call to the next model
+          abortSignal: opts.signal,
+          onError: () => {},
+        });
+        let skippedSearch = false;
+        for await (const part of result.stream) {
+          if (part.type === 'text-delta') say(part.text);
+          else if (part.type === 'text-end') say('\n');
+          else if (part.type === 'error') {
+            if (!answeredWithoutTool(part.error)) throw part.error;
+            skippedSearch = true;
+          }
+        }
+        if (skippedSearch && attempt === 0) {
+          usage.model_calls++; // Its tokens are unknown, because the provider sent an error in place of the usage.
+          retract();
+          correction = '\n\nYour last draft was rejected. You answered without calling a tool. Search first.';
+          mustSearch = false; // The check below still catches anything invented.
+          continue;
+        }
+        for (const step of await result.steps) {
+          const [input, output] = [step.usage.inputTokens ?? 0, step.usage.outputTokens ?? 0];
+          const cost = costUsd(step.response.modelId, input, output);
+          usage.model_calls++;
+          usage.input_tokens += input;
+          usage.output_tokens += output;
+          usage.cost_usd = cost === null || usage.cost_usd === null ? null : usage.cost_usd + cost;
+          if (!usage.models.includes(step.response.modelId)) usage.models.push(step.response.modelId);
+        }
+        const problem = findProblem(reply, { amounts, cartChanged: cartTouched, cartEmpty: !cart?.items?.length, wantsEdit: asksForEdit(message) });
+        if (!problem) {
+          history.push(...(await result.responseMessages));
+          break;
+        }
+        retract();
+        if (attempt === 1) {
+          if (!cartTouched) say('I could not match that to the menu. Could you say it another way?');
+          break;
+        }
+        // Keep what the tools found, drop the wrong text, and say what was wrong with it.
+        history.push(...(await result.responseMessages).filter((m) => m.role === 'tool' || (Array.isArray(m.content) && m.content.some((c) => c.type === 'tool-call'))));
+        correction = `\n\nYour last draft was rejected. ${problem}`;
+        mustSearch = !cartTouched;
       }
-      for (const step of await result.steps) {
-        const [input, output] = [step.usage.inputTokens ?? 0, step.usage.outputTokens ?? 0];
-        const cost = costUsd(step.response.modelId, input, output);
-        usage.model_calls++;
-        usage.input_tokens += input;
-        usage.output_tokens += output;
-        usage.cost_usd = cost === null || usage.cost_usd === null ? null : usage.cost_usd + cost;
-        if (!usage.models.includes(step.response.modelId)) usage.models.push(step.response.modelId);
-      }
-      history.push(...(await result.responseMessages));
 
       // The preview is guaranteed by code: a changed cart is always shown before a yes can count.
       // If the user only asked something about a waiting preview, it is shown again, unless Genie
       // ended on a question of its own, because then a "yes" would be ambiguous.
-      if (cartTouched || (waiting && !reply.trim().endsWith('?'))) await showBill(state, call, say);
+      if (cartTouched || (waiting && !reply.trim().endsWith('?'))) await showBill(state, languageOf(message), call, say);
       if (!reply.trim()) say('I could not finish that. Could you say it another way?');
     }
   } catch (e) {
@@ -170,10 +215,14 @@ export async function chat(opts: {
   emit({ type: 'done', usage });
 }
 
-async function showBill(state: State, call: (name: string, input: Record<string, unknown>) => Promise<any>, say: (s: string) => void) {
+async function showBill(state: State, language: string, call: (name: string, input: Record<string, unknown>) => Promise<any>, say: (s: string) => void) {
   const p = await call('preview_order', state.limits.max_price ? { budget: state.limits.max_price } : {});
   if (p.error) return say(p.error.code === 'CART_EMPTY' ? 'Your cart is empty.' : p.error.message);
-  say(`Total ₹${p.total}, about ${p.eta_minutes} minutes. Reply "yes" to place this order.`);
+  // The bill names every dish, so a yes is a yes to exactly these, whatever the model said above it.
+  const items = p.items.map((i: any) => `${i.quantity} × ${i.name}`).join(', ');
+  say(language.startsWith('Hinglish')
+    ? `${items}. Total ₹${p.total}, lagbhag ${p.eta_minutes} minute. Order karne ke liye "haan" likhiye.`
+    : `${items}. Total ₹${p.total}, about ${p.eta_minutes} minutes. Reply "yes" to place this order.`);
 }
 
 /**
@@ -213,16 +262,22 @@ async function modelTools(client: Client, message: string, state: State, call: (
       t.name,
       dynamicTool({
         description: t.description,
-        inputSchema: jsonSchema(t.inputSchema as never),
+        inputSchema: jsonSchema(slim(t.inputSchema) as never),
         execute: async (input, { toolCallId }) => compact(await call(t.name, applyLimits(t.name, (input ?? {}) as Record<string, unknown>, state.limits), toolCallId)),
       }),
     ]),
   );
 }
 
+/** Arguments Genie never needs. Leaving them out saves tokens on every call. */
+const UNUSED = ['veg_only', 'min_price', 'include_closed', 'limit'];
+function slim(schema: { properties?: Record<string, unknown> }) {
+  return { ...schema, properties: Object.fromEntries(Object.entries(schema.properties ?? {}).filter(([k]) => !UNUSED.includes(k))) };
+}
+
 /** Drops fields the model does not need. Free tiers limit tokens per minute, and shorter results are easier to read right. */
 function compact(out: any): unknown {
-  const dish = (d: any) => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta_min: d.eta_minutes, rating: d.rating });
+  const dish = (d: any) => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, jain: d.jain_friendly, allergens: d.allergens.join(','), eta_min: d.eta_minutes, rating: d.rating });
   if (out.restaurants) {
     return {
       notes: out.notes,
@@ -253,7 +308,7 @@ function describeCart(cart: any): string {
   if (!cart?.items?.length) return '"empty"';
   return JSON.stringify({
     restaurant: cart.restaurant,
-    items: cart.items.map((i: any) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, spice_level: i.spice_level })),
+    items: cart.items.map((i: any) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, spice: i.spice_level })),
     total: cart.total,
     eta_minutes: cart.eta_minutes,
   });
@@ -281,6 +336,11 @@ async function openConversation(db: Db, userId: string, id?: string): Promise<Co
   const created: Conversation = { id: `chat_${randomUUID()}`, messages: [], transcript: [], state: { limits: NO_CONSTRAINTS, pending: null } };
   await db.query('INSERT INTO conversations (id, user_id) VALUES ($1,$2)', [created.id, userId]);
   return created;
+}
+
+/** The SDK has its own error for a model that ignores toolChoice "required". Groq rejects the call itself, in words. */
+function answeredWithoutTool(e: unknown) {
+  return ToolChoiceViolationError.isInstance(e) || /did not call a tool/i.test(String((e as { message?: string } | null)?.message ?? e));
 }
 
 function friendlyError(e: unknown) {

@@ -69,6 +69,9 @@ export function Genie({ me, meta, onMe }: { me: Me; meta: Meta; onMe: (me: Me | 
             const last = p.at(-1);
             return last?.type === 'text' ? [...p.slice(0, -1), { type: 'text', text: last.text + e.delta }] : [...p, { type: 'text', text: e.delta }];
           });
+        } else if (e.type === 'retract') {
+          said = '';
+          editReply((p) => p.filter((x) => x.type !== 'text'));
         } else if (e.type === 'tool_start') editReply((p) => [...p, { type: 'tool', id: e.id, name: e.name, input: e.input }]);
         else if (e.type === 'tool_end') editReply((p) => p.map((x) => (x.type === 'tool' && x.id === e.id ? { ...x, ok: e.ok, ms: e.ms, summary: e.output?.error?.message } : x)));
         else if (e.type === 'preview') editReply((p) => [...p, { type: 'preview', preview: e.preview }]);

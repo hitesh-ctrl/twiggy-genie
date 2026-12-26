@@ -107,6 +107,43 @@ describe('Genie', () => {
     expect(JSON.stringify(r.tools[0].output)).not.toMatch(/"d3"|"d1"/);
     expect(r.tools[1].output.error.code).toBe('ALLERGEN_BLOCKED');
   });
+  it('takes back a reply with a price no tool returned, and tries again', async () => {
+    const m = scripted([{ text: 'Try our Chicken Rogan for ₹999.' }, { tool: 'search_restaurants', input: { query: 'dal' } }, { text: 'Jain Dal is ₹150.' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    const r = await say(h.url, token, 'what do you suggest?');
+    expect(r.events.map((e) => e.type)).toContain('retract');
+    expect(JSON.stringify(m.prompts[1])).toContain('₹999, which no tool returned');
+    expect(JSON.stringify(await h.db.query('SELECT transcript FROM conversations'))).not.toContain('999');
+  });
+  it('tries again when Groq rejects an answer given without a search', async () => {
+    const m = scripted([{ error: 'Tool choice is required, but model did not call a tool' }, { tool: 'search_restaurants', input: { query: 'dal' } }, { text: 'Jain Dal is ₹150.' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    const r = await say(h.url, token, 'dal please');
+    expect(r.text).toContain('Jain Dal is ₹150.');
+    expect(r.events.map((e) => e.type)).not.toContain('error');
+    expect(r.events.at(-1).usage.model_calls).toBe(3);
+  });
+  it('takes back "added" when nothing was added', async () => {
+    const m = scripted([{ text: 'Added two dals.' }, { tool: 'add_to_cart', input: { dish_id: 'd4', quantity: 2 } }, { text: 'Two dals added.' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    const r = await say(h.url, token, 'dal for two');
+    expect(r.tools.map((t) => t.name)).toEqual(['add_to_cart', 'preview_order']);
+  });
+  it('does not let the model describe a swap it did not make', async () => {
+    const m = scripted([
+      { tool: 'add_to_cart', input: { dish_id: 'd1' } }, { text: 'Added.' }, { text: 'Swapped it for Mild Aloo Gobi.' },
+      { tool: 'add_to_cart', input: { dish_id: 'd8' } }, { tool: 'update_cart_item', input: { dish_id: 'd1', quantity: 0 } }, { text: 'Swapped.' },
+    ]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    const { id } = await say(h.url, token, 'paneer tikka');
+    const r = await say(h.url, token, 'swap it for something mild', id);
+    expect(r.events.findLast((e) => e.type === 'preview').preview.items.map((i: any) => i.dish_id)).toEqual(['d8']);
+    expect(r.text).toContain('1 × Mild Aloo Gobi');
+  });
   it('keeps injected text away from the model', async () => {
     const m = scripted([{ tool: 'get_menu', input: { restaurant_id: 'r4' } }, { text: 'Pizza?' }]);
     h = await start(m.model);

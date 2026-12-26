@@ -57,6 +57,16 @@ const YES = new Set('yes y yeah yep yup ya haan han haa ha ji ok okay okey sure 
 const FILLER = new Set('please pls go ahead do it place the order now it that this my order looks good perfect great is to me i thats fine hai kar karo kardo do de dijiye bilkul sab again second time and with for total amount am an a all thanks thank you bhai ordering all right alright place'.split(' '));
 const PHRASES = /^(go ahead|do it|place (it|the order|order|my order)|order (it|kar do|kardo|karo)|kar do|kardo|looks good|sounds good|perfect|confirm (it|order|the order)|book it|mangwa do|mangwa lo|bhej do|👍|✅)( please| now| bhai)*$/;
 
+const HINGLISH = /\b(kuch|khana|chahiye|hai|hain|mujhe|mera|meri|karo|kardo|andar|nahi|aur|wala|wali|mangwa\w*|dikhao|accha|acha|bhai|jaldi|teekha|kya|do na|kar do|haan|ke liye)\b/i;
+
+export function languageOf(message: string): string {
+  if (/[\u0900-\u097f]/.test(message)) return 'Hindi in Devanagari script';
+  return HINGLISH.test(message) ? 'Hinglish: Hindi words in Latin script' : 'English';
+}
+
+/** Asks to change what is in the cart, in English or Hinglish. */
+export const asksForEdit = (message: string) => /\b(swap|replace|change|remove|make (?:it|that|them)|instead of|add|badal\w*|hata\w*|ek aur|one more)\b/i.test(message);
+
 /** True only for a plain yes. Anything with an extra request in it is not a yes. */
 export function isPlainYes(message: string): boolean {
   const t = message.toLowerCase().normalize('NFKC').replace(/['’]/g, '').replace(/[.,!?;:₹\-–—()"]+/g, ' ').replace(/\s+/g, ' ').trim();

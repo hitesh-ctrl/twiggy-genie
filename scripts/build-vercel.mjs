@@ -24,7 +24,7 @@ for (const f of ['restaurants.json', 'dishes.json']) await cp(`data/${f}`, `${fn
 
 await writeFile(`${fn}/.vc-config.json`, JSON.stringify({
   runtime: 'nodejs22.x', handler: 'src/db/index.mjs', launcherType: 'Nodejs',
-  maxDuration: 120, supportsResponseStreaming: true, regions: ['sin1'],
+  maxDuration: 120, supportsResponseStreaming: true, regions: ['iad1'],
 }));
 await writeFile(`${out}/config.json`, JSON.stringify({
   version: 3,
