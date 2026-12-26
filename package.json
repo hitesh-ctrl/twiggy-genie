@@ -1,0 +1,52 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Order food from any AI assistant over MCP: commerce API, MCP server and web agent.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "dev:web": "vite web",
+    "build": "vite build web",
+    "build:vercel": "node scripts/build-vercel.mjs",
+    "start": "tsx --env-file-if-exists=.env src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
+    "eval": "tsx --env-file-if-exists=.env evals/run.ts",
+    "smoke:mcp": "tsx --env-file-if-exists=.env scripts/mcp-smoke.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/google": "^4.0.149",
+    "@ai-sdk/groq": "^4.0.102",
+    "@ai-sdk/openai-compatible": "^3.0.112",
+    "@ai-sdk/provider": "^4.0.43",
+    "@electric-sql/pglite": "^0.6.4",
+    "@fontsource-variable/anek-latin": "^6.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@vitejs/plugin-react": "^6.4.0",
+    "ai": "^7.1.20",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "vite": "^8.4.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
