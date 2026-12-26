@@ -10,6 +10,7 @@ const PRICES: Record<string, [number, number]> = {
   'qwen/qwen3.8-27b': [0.8, 4],
   // https://aistudio.google.com/docs/pricing, read on 26 December 2026. The price doubles on 1 January 2027.
   'gemini-3.8-flash': [0.75, 3.75],
+  'gemini-3.5-flash-lite': [0.3, 2.5],
 };
 
 const PROVIDERS: Record<string, { keyName: string; create(model: string): Promise<unknown> }> = {
@@ -59,29 +60,31 @@ interface CallError { statusCode?: number; responseHeaders?: Record<string, stri
 const canRetry = (e: CallError) => [408, 413, 429, 498, 500, 502, 503].includes(e.statusCode ?? 0) || /tool_use_failed|failed to call a function|tool call validation/i.test(e.message ?? '');
 
 /**
- * Free tiers allow few requests per minute, per model. So a busy model hands over to the next
- * one, and only if all are busy does the call wait, once, for the shortest advertised delay.
+ * Free tiers allow few requests per minute, per model. So a busy model hands over to the next one.
+ * If all are busy, the call waits for the first to be free again, for maxWaitMs in total.
  */
 export function withFallback(models: LanguageModelV4[], maxWaitMs = config.llm.maxWaitSeconds * 1000): LanguageModelV4 {
   async function attempt<T>(options: LanguageModelV4CallOptions, run: (m: LanguageModelV4) => PromiseLike<T>): Promise<T> {
-    let last: unknown;
-    for (let round = 0; round < 2; round++) {
-      let wait = Infinity;
+    const deadline = Date.now() + maxWaitMs;
+    const freeAt = new Map(models.map((m) => [m, 0]));
+    for (;;) {
+      let last: unknown;
       for (const m of models) {
+        if (freeAt.get(m)! > Date.now()) continue;
         try {
           return await run(m);
         } catch (e) {
           last = e;
           const err = e as CallError;
           if (options.abortSignal?.aborted || !canRetry(err)) throw e;
-          const seconds = Number(err.responseHeaders?.['retry-after']);
-          wait = Math.min(wait, Number.isFinite(seconds) ? seconds * 1000 + 250 : 2000);
+          const seconds = Number(err.responseHeaders?.['retry-after'] ?? 5); // 5 seconds if the provider does not say
+          freeAt.set(m, Date.now() + (Number.isFinite(seconds) ? seconds : 5) * 1000 + 250);
         }
       }
-      if (round === 1 || wait > maxWaitMs) break;
-      await new Promise((r) => setTimeout(r, wait));
+      const next = Math.min(...freeAt.values());
+      if (next > deadline) throw last;
+      await new Promise((r) => setTimeout(r, Math.max(0, next - Date.now())));
     }
-    throw last;
   }
   const first = models[0]!;
   return {

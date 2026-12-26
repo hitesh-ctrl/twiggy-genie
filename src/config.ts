@@ -25,7 +25,7 @@ export const config = {
 
   llm: {
     /** Tried in order. A model that is busy or over its free quota hands over to the next. */
-    models: env.LLM_MODELS || 'groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,groq:openai/gpt-oss-20b,google:gemini-3.8-flash',
+    models: env.LLM_MODELS || 'groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,google:gemini-3.5-flash-lite,groq:openai/gpt-oss-20b,google:gemini-3.8-flash',
     /** Only for "compatible:" models. */
     baseUrl: env.LLM_BASE_URL ?? '',
     maxSteps: num(env.LLM_MAX_STEPS, 8),

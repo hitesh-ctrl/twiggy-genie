@@ -131,6 +131,17 @@ describe('Genie', () => {
     const { token } = await evalToken(h.url);
     expect((await say(h.url, token, 'a cheap dinner')).tools[0]).toMatchObject({ name: 'search_restaurants', ok: true });
   });
+  it('shows the bill again when a yes follows a failed turn', async () => {
+    const m = scripted([{ tool: 'add_to_cart', input: { dish_id: 'd4' } }, { text: 'Added.' }, { error: 'the provider broke' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    const { id } = await say(h.url, token, 'dal please');
+    expect((await say(h.url, token, 'is it good?', id)).events.map((e) => e.type)).toContain('error');
+    const r = await say(h.url, token, 'yes', id);
+    expect(r.placed).toBe(false);
+    expect(r.tools.map((t) => t.name)).toEqual(['preview_order']);
+    expect((await say(h.url, token, 'yes', id)).placed).toBe(true);
+  });
   it('recovers from a malformed tool call', async () => {
     const m = scripted([{ error: "tool call validation failed: attempted to call tool 'add_to_cart<|channel|>commentary' which was not in request.tools" }, { tool: 'add_to_cart', input: { dish_id: 'd4' } }, { text: 'Added.' }]);
     h = await start(m.model);

@@ -148,6 +148,6 @@ Known limits:
 | Code, tests, eval script, web design and these documents | Claude Code (Claude Opus 5.6) | Written by Claude from the brief and the dataset, in one project thread |
 | Technical decisions | Claude Code | Proposed by Claude: the stack, the confirmation design, time-based order status, the model fallback |
 | Product direction, choice of LLM provider, repository | Author | Decided by the author |
-| Genie's replies at run time | Models on Groq | See `LLM_MODELS` in `.env.example` |
+| Genie's replies at run time | Models on Groq, with Gemini as backup | See `LLM_MODELS` in `.env.example` |
 
 Update this table with your own reviews and changes before submitting.

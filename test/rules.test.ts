@@ -5,6 +5,8 @@ import { schedule } from '../src/commerce/orders.ts';
 import { travelMinutes } from '../src/commerce/geo.ts';
 import { isPlainNo, isPlainYes, readConstraints } from '../src/agent/understand.ts';
 import { applyLimits } from '../src/agent/genie.ts';
+import { withFallback } from '../src/agent/model.ts';
+import { findProblem } from '../src/agent/check.ts';
 
 const plain = { name: 'Dal', veg_type: 'veg' as const, jain_friendly: true, allergens: [] };
 const codes = (dish: object, rules: { diet?: any; allergens?: string[] }) => violations({ ...plain, ...dish }, { diet: rules.diet ?? 'nonveg', allergens: rules.allergens ?? [] }).map((v) => v.code);
@@ -94,4 +96,32 @@ describe('time', () => {
     expect(s.map((x) => x.minute)).toEqual([0, 2, 4, 15, 25]);
   });
   it('grows travel time with distance', () => expect([0, 1, 5].map(travelMinutes)).toEqual([0, 4, 16]));
+});
+
+describe('model fallback', () => {
+  const model = (name: string, calls: string[], fails: number, wait?: string) => ({
+    provider: 'test', modelId: name,
+    doGenerate: async () => {
+      calls.push(name);
+      if (fails-- > 0) throw Object.assign(new Error('busy'), { statusCode: 429, responseHeaders: wait ? { 'retry-after': wait } : {} });
+      return name;
+    },
+  }) as any;
+  it('hands over to the next model, and waits only as long as the first free one asks', async () => {
+    const calls: string[] = [];
+    expect(await withFallback([model('a', calls, 1), model('b', calls, 0)], 0).doGenerate({} as any)).toBe('b');
+    expect(await withFallback([model('c', calls, 9, '60'), model('d', calls, 1, '0')], 2000).doGenerate({} as any)).toBe('d');
+    expect(calls).toEqual(['a', 'b', 'c', 'd', 'd']);
+  });
+  it('gives up when no model is free in time', async () => {
+    await expect(withFallback([model('a', [], 9, '60')], 1000).doGenerate({} as any)).rejects.toThrow('busy');
+  });
+});
+
+describe('reply check', () => {
+  const facts = { amounts: new Set<number>(), cartChanged: false, cartEmpty: false, wantsEdit: false, sawOrder: false };
+  it('refuses a claim that an order was placed, unless a tool returned that order', () => {
+    expect(findProblem('Great! Your order is set.', facts)).toMatch(/cannot place orders/);
+    expect(findProblem('Your order is on its way.', { ...facts, sawOrder: true })).toBeNull();
+  });
 });

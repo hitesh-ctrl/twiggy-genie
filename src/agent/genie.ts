@@ -64,6 +64,7 @@ export async function chat(opts: {
   };
 
   let cartTouched = false;
+  let sawOrder = false;
   const state = convo.state;
   // Amounts Genie may mention: from this message, the recent chat, and every tool result.
   const amounts = amountsIn([message, recent(convo.messages), String(user.profile.budget)]);
@@ -86,6 +87,7 @@ export async function chat(opts: {
     emit({ type: 'tool_end', id, name, ok, ms, output });
     parts.push({ type: 'tool', id, name, input, ok, ms, summary: ok ? undefined : output.error?.message });
     if (ok) {
+      if ('order_id' in output) sawOrder = true;
       if (name === 'add_to_cart' || name === 'update_cart_item') {
         // Any edit withdraws the preview the user may have been about to accept.
         cartTouched = true;
@@ -116,7 +118,8 @@ export async function chat(opts: {
     } else if (state.pending && isPlainNo(message)) {
       state.pending = null;
       say('Okay, I have not ordered anything. Your cart is still here if you want to change it.');
-    } else if (wantsBill(message)) {
+    } else if (wantsBill(message) || (isPlainYes(message) && !lastReply(convo.messages).endsWith('?') && (await hasCart(client)))) {
+      // A yes with no waiting preview, for example after a failed turn, shows the bill again. It never orders.
       await showBill(state, languageOf(message), call, say);
     } else {
       // A yes counts only as the direct answer to a preview. After any other message, a later
@@ -173,7 +176,7 @@ export async function chat(opts: {
           usage.cost_usd = cost === null || usage.cost_usd === null ? null : usage.cost_usd + cost;
           if (!usage.models.includes(step.response.modelId)) usage.models.push(step.response.modelId);
         }
-        const problem = findProblem(reply, { amounts, cartChanged: cartTouched, cartEmpty: !cart?.items?.length, wantsEdit: asksForEdit(message) });
+        const problem = findProblem(reply, { amounts, cartChanged: cartTouched, cartEmpty: !cart?.items?.length, wantsEdit: asksForEdit(message), sawOrder });
         if (!problem) {
           history.push(...(await result.responseMessages));
           break;
@@ -344,6 +347,12 @@ async function openConversation(db: Db, userId: string, id?: string): Promise<Co
   await db.query('INSERT INTO conversations (id, user_id) VALUES ($1,$2)', [created.id, userId]);
   return created;
 }
+
+const lastReply = (messages: ModelMessage[]) => {
+  const last = messages.findLast((m) => m.role === 'assistant')?.content ?? '';
+  return (typeof last === 'string' ? last : last.map((c) => (c.type === 'text' ? c.text : '')).join('')).trim();
+};
+const hasCart = async (client: Client) => ((await client.callTool({ name: 'view_cart', arguments: {} })).structuredContent as any)?.item_count > 0;
 
 /** How often one turn may start again after a draft that was wrong. */
 const MAX_CORRECTIONS = 2;

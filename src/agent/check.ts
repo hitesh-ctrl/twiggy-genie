@@ -5,7 +5,7 @@
  */
 const PRICE = /(?:₹|\brs\.?|\binr)\s*(\d[\d,]*)/gi;
 const CLAIMS_ADDED = /\b(?:added|i'?ve added|add kar diya|added to (?:your|the) cart)\b/i;
-const CLAIMS_PLACED = /\border (?:is |has been |was )?(?:placed|confirmed)\b/i;
+const CLAIMS_PLACED = /\border (?:is |has been |was )?(?:all )?(?:placed|confirmed|set|complete|on (?:its|the) way)\b/i;
 
 /** Every rupee amount in a tool result or a message. */
 export function amountsIn(value: unknown, into = new Set<number>()): Set<number> {
@@ -20,10 +20,10 @@ export function amountsIn(value: unknown, into = new Set<number>()): Set<number>
   return into;
 }
 
-export function findProblem(reply: string, facts: { amounts: Set<number>; cartChanged: boolean; cartEmpty: boolean; wantsEdit: boolean }): string | null {
+export function findProblem(reply: string, facts: { amounts: Set<number>; cartChanged: boolean; cartEmpty: boolean; wantsEdit: boolean; sawOrder: boolean }): string | null {
   const invented = [...reply.matchAll(PRICE)].map((m) => Number(m[1]!.replaceAll(',', ''))).filter((n) => !facts.amounts.has(n));
   if (invented.length) return `You wrote ₹${invented.join(' and ₹')}, which no tool returned. Search, then use only dishes and prices from the results.`;
-  if (CLAIMS_PLACED.test(reply)) return 'You said the order is placed. You cannot place orders. Do not say so.';
+  if (CLAIMS_PLACED.test(reply) && !facts.sawOrder) return 'You said the order is placed. You cannot place orders. Do not say so.';
   if (CLAIMS_ADDED.test(reply) && !facts.cartChanged) {
     return facts.cartEmpty ? 'You said a dish was added, but you did not call add_to_cart and the cart is empty. Call add_to_cart now.' : 'You said something was added, but the cart did not change in this turn. Call the cart tool, or do not claim it.';
   }

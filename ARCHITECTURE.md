@@ -16,7 +16,7 @@ flowchart LR
     C[Commerce core<br/>search, cart, orders, policy]
   end
   P[(Postgres)]
-  L[LLM: Groq, with fallbacks]
+  L[LLM: Groq, with Gemini as backup]
   A --> M --> T
   B --> H
   H --> G
