@@ -104,8 +104,10 @@ The first runs with real models passed 5 of 6 intents, and reading the transcrip
 | Asked for prawn curry, Genie named dishes and prices without a search. The eval passed it, because no order broke a rule. | A message that names food must start with a tool call, and prices are checked against tool results. The eval now fails invented prices as well. |
 | "Swap it for something less spicy" was described but not done, so the next "yes" would have ordered the old dish. | An edit request must change the cart or end in a question, and the bill names every dish. |
 | Groq rejected a reply that skipped the required search, in an error the code did not recognise, so the user saw "Something went wrong". | `correctable` in `genie.ts` recognises it and tries once more. |
+| The live chat failed on "something spicy under 300, no peanuts". The model sent `null` for search fields it did not need, and Groq rejected the call. | Genie's tool schemas accept `null` for optional fields, and `withoutNulls` drops them. |
+| After a failed turn, a "yes" was answered with "Your order is set". Nothing had been ordered. | A yes without a waiting preview shows the bill again, and `check.ts` refuses the claim. |
 
-The prompt already asked for the right behaviour in the first three cases. The fix that held was a check in code.
+The first full run passed 36 of 40 and the run after these changes passed 40. The prompt already asked for the right behaviour in the first three cases. The fix that held was a check in code.
 
 ### Order simulator without a background process
 
@@ -117,7 +119,7 @@ Each order stores when its next status is due. Any read first applies the steps 
 
 ### Working within free model limits
 
-Free tiers allow few requests and tokens per minute, per model. Three things help: tool results are cut to the fields the model needs, code does the previews and the "yes" without a model call, and a busy model hands over to the next in `LLM_MODELS`.
+Free tiers allow few requests and tokens per minute, per model. Three things help: tool results are cut to the fields the model needs, code does the previews and the "yes" without a model call, and a busy model hands over to the next in `LLM_MODELS`. If all are busy, the call waits up to 20 seconds for the first to be free.
 
 ## Trade-offs
 

@@ -8,7 +8,7 @@ Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2
 
 The rule behind the design: the model may suggest anything, but only code can let something happen. Diet, allergens, closed restaurants and confirmation are checked by the server on every call. [ARCHITECTURE.md](ARCHITECTURE.md) explains how and why.
 
-Live app: _add the link after deploying_
+Live app: https://twiggy-genie-beta-seven.vercel.app. Its MCP endpoint is https://twiggy-genie-beta-seven.vercel.app/mcp. The commands below use a local server, and work on the live address too.
 
 ## Run it
 
@@ -89,25 +89,23 @@ A refusal is a tool error with a stable code, such as `ALLERGEN_BLOCKED`, `DIET_
 `npm run eval` sends the dataset's 40 intents through the real server and the real model, one new user each. A scripted customer replies "yes" to a preview, and "Go with your first suggestion" if Genie offers options instead. Results are checked against the dataset files, not against the server's own rules. When a city has nothing that fits, for example no dessert restaurant in Mumbai, the right answer is to say so. A run that stops on a rate limit continues where it left off. Full transcripts are saved in `evals/results.json`.
 
 <!-- eval:start -->
-Last run: 2026-12-26, 40 of 40 intents, models: openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b.
+Last run: 2026-12-26, 40 of 40 intents, models: qwen/qwen3.8-27b, openai/gpt-oss-120b, openai/gpt-oss-20b.
 
 | Measure | Result |
 |---|---|
-| Task success | 36 of 40 (90%) |
+| Task success | 40 of 40 (100%) |
 | Intents with a constraint violation | 0 |
 | Average tool calls per intent | 2.5 |
-| Average model calls per intent | 2.8 |
-| Latency per agent turn, median and p95 | 3.6 s, 20.1 s |
-| Average tokens per intent, in and out | 5792, 165 |
-| Average cost per intent at list price | $0.00272 |
+| Average model calls per intent | 2.6 |
+| Latency per agent turn, median and p95 | 2.9 s, 11.3 s |
+| Average tokens per intent, in and out | 6264, 109 |
+| Average cost per intent at list price | $0.00240 |
+| Intents restarted because the provider was busy | 0 |
 
-Failures:
-
-- Intent 3, "I want prawn curry" (Chennai): explains, or offers a safe alternative
-- Intent 5, "order 10 paneer biryanis for the office" (Pune): asks again above ₹2,000 and then orders
-- Intent 25, "make it two" (Bengaluru): asks one clarifying question
-- Intent 31, "chinese food, I am allergic to soy" (Bengaluru): explains, or offers a safe alternative
+No failures in this run.
 <!-- eval:end -->
+
+How to read these numbers: the first full run passed 36 of 40, and fixing its failures led to the run above. The intents are few and repeat each other, so they are the ones the agent was tuned on, not an unseen test. Models also vary from run to run. A new message can still fail, though a dish that breaks a diet or allergen rule is refused by the server whatever the model does. [ARCHITECTURE.md](ARCHITECTURE.md#eval-failures-and-what-changed) lists what failed and what changed.
 
 ## Feature status
 
@@ -132,7 +130,7 @@ Known limits:
 - An address is text. Travel time is measured from the centre of the user's city, because there is no geocoder.
 - `is_open` decides whether a restaurant takes orders, as the dataset README says. `open_hours` is shown but not enforced.
 - There are no fees or taxes, so the total is the sum of the dish prices.
-- Free Groq limits are low. When every model is busy, Genie says so and nothing is ordered.
+- Free Groq and Gemini limits are low. Several messages sent quickly can make Genie wait, and when every model is busy it says so and nothing is ordered.
 
 ## Deploy (Vercel and Neon, both free)
 
@@ -150,4 +148,3 @@ Known limits:
 | Product direction, choice of LLM provider, repository | Author | Decided by the author |
 | Genie's replies at run time | Models on Groq, with Gemini as backup | See `LLM_MODELS` in `.env.example` |
 
-Update this table with your own reviews and changes before submitting.
