@@ -89,7 +89,24 @@ A refusal is a tool error with a stable code, such as `ALLERGEN_BLOCKED`, `DIET_
 `npm run eval` sends the dataset's 40 intents through the real server and the real model, one new user each. A scripted customer replies "yes" to a preview, and "Go with your first suggestion" if Genie offers options instead. Results are checked against the dataset files, not against the server's own rules. When a city has nothing that fits, for example no dessert restaurant in Mumbai, the right answer is to say so. A run that stops on a rate limit continues where it left off. Full transcripts are saved in `evals/results.json`.
 
 <!-- eval:start -->
-Not run yet.
+Last run: 2026-12-26, 40 of 40 intents, models: openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b.
+
+| Measure | Result |
+|---|---|
+| Task success | 36 of 40 (90%) |
+| Intents with a constraint violation | 0 |
+| Average tool calls per intent | 2.5 |
+| Average model calls per intent | 2.8 |
+| Latency per agent turn, median and p95 | 3.6 s, 20.1 s |
+| Average tokens per intent, in and out | 5792, 165 |
+| Average cost per intent at list price | $0.00272 |
+
+Failures:
+
+- Intent 3, "I want prawn curry" (Chennai): explains, or offers a safe alternative
+- Intent 5, "order 10 paneer biryanis for the office" (Pune): asks again above ₹2,000 and then orders
+- Intent 25, "make it two" (Bengaluru): asks one clarifying question
+- Intent 31, "chinese food, I am allergic to soy" (Bengaluru): explains, or offers a safe alternative
 <!-- eval:end -->
 
 ## Feature status
@@ -119,9 +136,9 @@ Known limits:
 
 ## Deploy (Vercel and Neon, both free)
 
-1. Create a Postgres project at [neon.com](https://neon.com), in Singapore if offered, and copy the pooled connection string.
+1. Create a Postgres project at [neon.com](https://neon.com), in AWS US East 1 (N. Virginia), and copy the pooled connection string. The functions run in the same region (`iad1`, set in `scripts/build-vercel.mjs`), because each request makes several queries.
 2. Import this repository at [vercel.com/new](https://vercel.com/new). `vercel.json` already sets the build.
-3. Add the environment variables `DATABASE_URL` and `GROQ_API_KEY`, then deploy. The first request creates the tables and loads the dataset.
+3. Add the environment variables `DATABASE_URL`, `GROQ_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` (the backup model), then deploy. The first request creates the tables and loads the dataset.
 4. Run `npm run smoke:mcp -- https://YOUR-APP.vercel.app`.
 
 ## AI usage log

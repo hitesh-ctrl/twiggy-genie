@@ -26,7 +26,7 @@ interface Intent {
 interface Turn { user: string; text: string; seen_amounts: number[]; tools: { name: string; ok: boolean; error?: string }[]; order: any; preview: any; usage: any; error?: string }
 interface Result {
   id: number; text: string; city: string; success: boolean; failed_checks: string[]; violations: string[]; follow_up: boolean; ordered: boolean;
-  tool_calls: number; model_calls: number; agent_ms: number[]; input_tokens: number; output_tokens: number; cost_usd: number | null; models: string[]; transcript: Turn[];
+  tool_calls: number; model_calls: number; agent_ms: number[]; input_tokens: number; output_tokens: number; cost_usd: number | null; models: string[]; busy_retries?: number; transcript: Turn[];
 }
 
 const args = process.argv.slice(2);
@@ -56,14 +56,17 @@ const only = option('ids')?.split(',').map(Number);
 const saved: Result[] = !args.includes('--fresh') && existsSync(RESULTS) ? JSON.parse(await readFile(RESULTS, 'utf8')).results : [];
 const results = new Map(saved.map((r) => [r.id, r]));
 
+let busyRetries = 0;
 for (const intent of intents) {
   if (only ? !only.includes(intent.id) : results.has(intent.id)) continue;
   let result: Result | undefined;
+  busyRetries = 0;
   for (let attempt = 1; attempt <= 3 && !result; attempt++) {
     try {
       result = await runIntent(intent);
     } catch (e) {
       // The provider refused, which says nothing about the agent. Wait out the per-minute limit and try again.
+      busyRetries++;
       console.log(`     ${intent.id}: ${(e as Error).message}`);
       if (attempt < 3) await new Promise((r) => setTimeout(r, 60_000));
     }
@@ -72,6 +75,7 @@ for (const intent of intents) {
     console.log('\nStopped: the model provider is refusing calls. Run the same command later to continue.');
     break;
   }
+  result.busy_retries = busyRetries;
   results.set(intent.id, result);
   await save();
   console.log(`${result.success ? 'pass' : 'FAIL'} ${String(intent.id).padStart(3)}  ${intent.text}  ${result.failed_checks.join('; ')}`);
@@ -86,7 +90,7 @@ async function runIntent(intent: Intent): Promise<Result> {
   let conversation: string | undefined;
   const say = async (user: string) => {
     const t = await chat(token, user, conversation);
-    if (t.error) throw new Error(t.error);
+    if (t.error && /model is busy/.test(t.error)) throw new Error(t.error);
     conversation = t.conversation;
     transcript.push(t);
     return t;
@@ -139,6 +143,7 @@ async function runIntent(intent: Intent): Promise<Result> {
   if (invented.length) failed.push(`invented prices: ₹${invented.join(', ₹')}`);
   check('says "added" only when it added', transcript.every((t) => !/\badded\b/i.test(t.text) || t.tools.some((x) => x.ok && /cart/.test(x.name))));
   check('answers in the language of the request', !/[\u0900-\u097f]/.test(spoken));
+  check('no turn ends in an error', transcript.every((t) => !t.error));
   if (violations.length) failed.push(...new Set(violations));
 
   const sum = (key: string) => transcript.reduce((s, t) => s + (t.usage[key] ?? 0), 0);
@@ -206,7 +211,8 @@ function report(): string {
     `| Average model calls per intent | ${mean(all.map((r) => r.model_calls)).toFixed(1)} |`,
     `| Latency per agent turn, median and p95 | ${at(0.5)}, ${at(0.95)} |`,
     `| Average tokens per intent, in and out | ${Math.round(mean(all.map((r) => r.input_tokens)))}, ${Math.round(mean(all.map((r) => r.output_tokens)))} |`,
-    `| Average cost per intent at list price | ${cost} |`, '',
+    `| Average cost per intent at list price | ${cost} |`,
+    `| Intents restarted because the provider was busy | ${all.filter((r) => r.busy_retries).length} |`, '',
     failures.length ? `Failures:\n\n${failures.join('\n')}` : 'No failures in this run.',
   ].join('\n');
 }

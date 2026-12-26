@@ -125,6 +125,25 @@ describe('Genie', () => {
     expect(r.events.map((e) => e.type)).not.toContain('error');
     expect(r.events.at(-1).usage.model_calls).toBe(3);
   });
+  it('accepts null for optional search fields', async () => {
+    const m = scripted([{ tool: 'search_restaurants', input: { query: null, cuisine: null, max_price: 200 } }, { text: 'Which one?' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    expect((await say(h.url, token, 'a cheap dinner')).tools[0]).toMatchObject({ name: 'search_restaurants', ok: true });
+  });
+  it('recovers from a malformed tool call', async () => {
+    const m = scripted([{ error: "tool call validation failed: attempted to call tool 'add_to_cart<|channel|>commentary' which was not in request.tools" }, { tool: 'add_to_cart', input: { dish_id: 'd4' } }, { text: 'Added.' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    expect((await say(h.url, token, 'dal please')).tools.map((t) => t.name)).toEqual(['add_to_cart', 'preview_order']);
+  });
+  it('lets the model only ask when "make it two" refers to nothing', async () => {
+    const m = scripted([{ text: 'Two of what?' }]);
+    h = await start(m.model);
+    const { token } = await evalToken(h.url);
+    await say(h.url, token, 'make it two');
+    expect(m.toolChoices).toEqual(['none']);
+  });
   it('takes back "added" when nothing was added', async () => {
     const m = scripted([{ text: 'Added two dals.' }, { tool: 'add_to_cart', input: { dish_id: 'd4', quantity: 2 } }, { text: 'Two dals added.' }]);
     h = await start(m.model);

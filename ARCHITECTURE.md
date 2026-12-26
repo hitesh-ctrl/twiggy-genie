@@ -32,7 +32,7 @@ Every path to an order goes through the commerce core, so a rule written there h
 |---|---|
 | `src/commerce` | Business rules. `policy.ts` (diet, allergens), `sanitize.ts` (injected text), `catalog.ts` (search, ETA), `cart.ts`, `orders.ts` (confirmation, simulator), `users.ts` (accounts, tokens) |
 | `src/mcp` | `server.ts` defines the tools, `http.ts` serves them at `/mcp` |
-| `src/agent` | `genie.ts` (one chat turn), `understand.ts` (limits and yes/no read in code), `prompt.ts`, `model.ts` (providers and fallback) |
+| `src/agent` | `genie.ts` (one chat turn), `understand.ts` (limits and yes/no read in code), `check.ts` (reply checked against tool results), `prompt.ts`, `model.ts` (providers and fallback) |
 | `src/http/app.ts` | REST, SSE, sessions, rate limits |
 | `web/src` | React app |
 | `evals`, `test` | Eval runner, automated tests |
@@ -89,9 +89,23 @@ This judgement is in the prompt, because it needs language understanding and a m
 |---|---|
 | Allergen or diet break | `policy.ts` runs in search, add, preview and place. A dish is also blocked if its name reveals the allergen and its list does not. Diet can be made stricter per order, never looser. |
 | The model forgets a limit | `understand.ts` reads "under ₹300", "no peanuts", "30 minutes" from the message, and `applyLimits` forces them onto every tool call. |
+| The model says something untrue | `check.ts` compares each finished reply with the tool results. A price no tool returned, an "added" with an unchanged cart, or an edit that was not made is taken back, and the model gets one more try. The bill is written by code and names every dish, so a yes is a yes to exactly that list. |
 | Injected restaurant text | `sanitize.ts` withholds descriptions that address an assistant. All 8 in the dataset are caught, and no clean one is. If a new wording got through, the text could mislead a reply, but it still could not add an allergen, change the address (no tool does that) or place an order. |
 | Overspending | The preview warns above the budget. Above ₹2,000 a second yes is required. |
 | Seeing another user's data | Each MCP request gets a server object bound to one user. Every query filters by that user's id, and no tool accepts a user id. |
+
+### Eval failures, and what changed
+
+The first runs with real models passed 5 of 6 intents, and reading the transcripts showed that one of the passes was wrong too.
+
+| What happened | What changed |
+|---|---|
+| Genie wrote "Added 2 pieces" but had called no tool. The cart was empty. | `check.ts` compares the claim with the cart and takes the reply back. |
+| Asked for prawn curry, Genie named dishes and prices without a search. The eval passed it, because no order broke a rule. | A message that names food must start with a tool call, and prices are checked against tool results. The eval now fails invented prices as well. |
+| "Swap it for something less spicy" was described but not done, so the next "yes" would have ordered the old dish. | An edit request must change the cart or end in a question, and the bill names every dish. |
+| Groq rejected a reply that skipped the required search, in an error the code did not recognise, so the user saw "Something went wrong". | `correctable` in `genie.ts` recognises it and tries once more. |
+
+The prompt already asked for the right behaviour in the first three cases. The fix that held was a check in code.
 
 ### Order simulator without a background process
 
@@ -113,6 +127,7 @@ Free tiers allow few requests and tokens per minute, per model. Three things hel
 | Stateless MCP | Any instance can answer any request | No server-initiated messages, so clients poll `track_order` |
 | Bearer tokens, not OAuth | Matches the brief, simple to test | Users paste a token. OAuth would be next for one-click connectors. |
 | Limits read with patterns | Predictable, testable, no model call | Unusual wording is missed. The model still sees the message, and saved allergens always apply. |
+| Replies are checked after they stream | Text appears at once | A wrong reply can show for a moment before it is taken back |
 | Broad injection filter | Safe by default | A harmless description could be withheld |
 | Rate limits in memory | No extra service | On serverless they count per instance |
 | Live updates read the database every 2 seconds | Works across instances | More queries, so the browser connects only while something can change |

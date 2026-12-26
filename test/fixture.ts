@@ -104,10 +104,12 @@ type Step = { text: string } | { error: string } | { tool: string; input: Record
 /** A scripted model: each entry is one model step. Used to test the agent loop without a provider. */
 export function scripted(steps: Step[]) {
   const prompts: unknown[] = [];
+  const toolChoices: unknown[] = [];
   let n = 0;
   const model = new MockLanguageModelV4({
     doStream: async (options) => {
       prompts.push(options.prompt);
+      toolChoices.push(options.toolChoice?.type);
       const step = steps[n++] ?? { text: 'Script ended.' };
       if ('error' in step) throw new Error(step.error);
       const body = 'text' in step
@@ -123,7 +125,7 @@ export function scripted(steps: Step[]) {
       };
     },
   });
-  return { model: async () => model as LanguageModel, prompts, calls: () => n };
+  return { model: async () => model as LanguageModel, prompts, toolChoices, calls: () => n };
 }
 
 export async function say(url: string, token: string, message: string, conversation_id?: string) {

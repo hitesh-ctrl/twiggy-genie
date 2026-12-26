@@ -131,6 +131,8 @@ export async function chat(opts: {
       const base = instructions(user, state.limits, describeCart(cart), waiting, languageOf(message));
       // A request that names food must be looked up before it is answered.
       let mustSearch = !waiting && (await isSearchable(db, message));
+      // "Make it two" with nothing in the cart refers to nothing, so the only useful reply is a question.
+      const mustAsk = !mustSearch && !cart?.items?.length && asksForEdit(message);
       let correction = '';
       for (let attempt = 0; ; attempt++) {
         const result = streamText({
@@ -138,26 +140,27 @@ export async function chat(opts: {
           instructions: base + correction,
           messages: [...recent(convo.messages), ...history],
           tools,
-          prepareStep: ({ stepNumber }) => ({ toolChoice: mustSearch && stepNumber === 0 ? 'required' : 'auto' }),
+          prepareStep: ({ stepNumber }) => ({ toolChoice: mustAsk ? 'none' : mustSearch && stepNumber === 0 ? 'required' : 'auto' }),
           stopWhen: isStepCount(config.llm.maxSteps),
           temperature: 0.2,
           maxRetries: 0, // model.ts already hands a busy call to the next model
           abortSignal: opts.signal,
           onError: () => {},
         });
-        let skippedSearch = false;
+        let rejected: string | null = null;
         for await (const part of result.stream) {
           if (part.type === 'text-delta') say(part.text);
           else if (part.type === 'text-end') say('\n');
           else if (part.type === 'error') {
-            if (!answeredWithoutTool(part.error)) throw part.error;
-            skippedSearch = true;
+            rejected = correctable(part.error);
+            if (!rejected) throw part.error;
           }
         }
-        if (skippedSearch && attempt === 0) {
+        if (rejected) {
+          if (attempt >= MAX_CORRECTIONS) throw new Error(rejected);
           usage.model_calls++; // Its tokens are unknown, because the provider sent an error in place of the usage.
           retract();
-          correction = '\n\nYour last draft was rejected. You answered without calling a tool. Search first.';
+          correction = `\n\nYour last draft was rejected. ${rejected}`;
           mustSearch = false; // The check below still catches anything invented.
           continue;
         }
@@ -175,8 +178,9 @@ export async function chat(opts: {
           history.push(...(await result.responseMessages));
           break;
         }
+        console.warn('genie draft rejected:', problem);
         retract();
-        if (attempt === 1) {
+        if (attempt >= MAX_CORRECTIONS) {
           if (!cartTouched) say('I could not match that to the menu. Could you say it another way?');
           break;
         }
@@ -263,7 +267,7 @@ async function modelTools(client: Client, message: string, state: State, call: (
       dynamicTool({
         description: t.description,
         inputSchema: jsonSchema(slim(t.inputSchema) as never),
-        execute: async (input, { toolCallId }) => compact(await call(t.name, applyLimits(t.name, (input ?? {}) as Record<string, unknown>, state.limits), toolCallId)),
+        execute: async (input, { toolCallId }) => compact(await call(t.name, applyLimits(t.name, withoutNulls(input), state.limits), toolCallId)),
       }),
     ]),
   );
@@ -271,9 +275,12 @@ async function modelTools(client: Client, message: string, state: State, call: (
 
 /** Arguments Genie never needs. Leaving them out saves tokens on every call. */
 const UNUSED = ['veg_only', 'min_price', 'include_closed', 'limit'];
-function slim(schema: { properties?: Record<string, unknown> }) {
-  return { ...schema, properties: Object.fromEntries(Object.entries(schema.properties ?? {}).filter(([k]) => !UNUSED.includes(k))) };
+function slim(schema: { properties?: Record<string, unknown>; required?: string[] }) {
+  // Models often send null for an optional field, and Groq then rejects the whole call. So null is allowed here and dropped by withoutNulls.
+  const field = (k: string, v: unknown) => (schema.required?.includes(k) ? v : { anyOf: [v, { type: 'null' }] });
+  return { ...schema, properties: Object.fromEntries(Object.entries(schema.properties ?? {}).filter(([k]) => !UNUSED.includes(k)).map(([k, v]) => [k, field(k, v)])) };
 }
+const withoutNulls = (input: unknown) => Object.fromEntries(Object.entries((input ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null));
 
 /** Drops fields the model does not need. Free tiers limit tokens per minute, and shorter results are easier to read right. */
 function compact(out: any): unknown {
@@ -338,14 +345,23 @@ async function openConversation(db: Db, userId: string, id?: string): Promise<Co
   return created;
 }
 
-/** The SDK has its own error for a model that ignores toolChoice "required". Groq rejects the call itself, in words. */
-function answeredWithoutTool(e: unknown) {
-  return ToolChoiceViolationError.isInstance(e) || /did not call a tool/i.test(String((e as { message?: string } | null)?.message ?? e));
+/** How often one turn may start again after a draft that was wrong. */
+const MAX_CORRECTIONS = 2;
+
+/**
+ * Mistakes of the model itself, which another try can fix. The SDK has its own error for a model
+ * that ignores toolChoice "required", and Groq reports the same thing in words.
+ */
+function correctable(e: unknown): string | null {
+  const text = String((e as { message?: string } | null)?.message ?? e);
+  if (ToolChoiceViolationError.isInstance(e) || /did not call a tool/i.test(text)) return 'You answered without calling a tool. Search first.';
+  if (/tool call validation|tool_use_failed|failed to call a function/i.test(text)) return 'Your tool call was malformed. Use an exact tool name and valid arguments.';
+  return null;
 }
 
 function friendlyError(e: unknown) {
   const text = e instanceof Error ? `${e.name} ${e.message}` : String(e);
   if (/api key|LoadAPIKey|401|403/i.test(text)) return 'Genie has no working model key. Set one in the server environment and restart.';
-  if (/429|quota|rate|RetryError|overloaded|503/i.test(text)) return 'The model is busy right now. Nothing was ordered. Try again in a minute.';
+  if (/429|quota|rate|RetryError|overloaded|high demand|503/i.test(text)) return 'The model is busy right now. Nothing was ordered. Try again in a minute.';
   return 'Something went wrong on our side. Nothing was ordered. Try again.';
 }
