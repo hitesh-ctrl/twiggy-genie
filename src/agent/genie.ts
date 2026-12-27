@@ -64,7 +64,7 @@ export async function chat(opts: {
   };
 
   let cartTouched = false;
-  let sawOrder = false;
+  let orderStatus: string | null = null;
   const state = convo.state;
   // Amounts Genie may mention: from this message, the recent chat, and every tool result.
   const amounts = amountsIn([message, recent(convo.messages), String(user.profile.budget)]);
@@ -87,7 +87,7 @@ export async function chat(opts: {
     emit({ type: 'tool_end', id, name, ok, ms, output });
     parts.push({ type: 'tool', id, name, input, ok, ms, summary: ok ? undefined : output.error?.message });
     if (ok) {
-      if ('order_id' in output) sawOrder = true;
+      if ('order_id' in output) orderStatus = output.status;
       if (name === 'add_to_cart' || name === 'update_cart_item') {
         // Any edit withdraws the preview the user may have been about to accept.
         cartTouched = true;
@@ -176,7 +176,7 @@ export async function chat(opts: {
           usage.cost_usd = cost === null || usage.cost_usd === null ? null : usage.cost_usd + cost;
           if (!usage.models.includes(step.response.modelId)) usage.models.push(step.response.modelId);
         }
-        const problem = findProblem(reply, { amounts, cartChanged: cartTouched, cartEmpty: !cart?.items?.length, wantsEdit: asksForEdit(message), sawOrder });
+        const problem = findProblem(reply, { amounts, cartChanged: cartTouched, cartEmpty: !cart?.items?.length, wantsEdit: asksForEdit(message), orderStatus });
         if (!problem) {
           history.push(...(await result.responseMessages));
           break;
@@ -285,6 +285,16 @@ function slim(schema: { properties?: Record<string, unknown>; required?: string[
 }
 const withoutNulls = (input: unknown) => Object.fromEntries(Object.entries((input ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null));
 
+/** Said this way because a model reads "ACCEPTED" as good news and rounds it up to "on its way". */
+const STATUS_WORDS: Record<string, string> = {
+  PLACED: 'placed, waiting for the restaurant to accept it',
+  ACCEPTED: 'accepted by the restaurant, cooking has not started',
+  PREPARING: 'being cooked, not picked up yet',
+  OUT_FOR_DELIVERY: 'on its way to the user',
+  DELIVERED: 'delivered',
+  CANCELLED: 'cancelled',
+};
+
 /** Drops fields the model does not need. Free tiers limit tokens per minute, and shorter results are easier to read right. */
 function compact(out: any): unknown {
   const dish = (d: any) => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, jain: d.jain_friendly, allergens: d.allergens.join(','), eta_min: d.eta_minutes, rating: d.rating });
@@ -296,7 +306,7 @@ function compact(out: any): unknown {
   }
   if (out.dishes) return { restaurant: out.restaurant.name, is_open: out.restaurant.is_open, dishes: out.dishes.filter((d: any) => d.can_order).map(dish), hidden: out.dishes.filter((d: any) => !d.can_order).length };
   if ('item_count' in out) return JSON.parse(describeCart(out));
-  if (out.order_id) return { order_id: out.order_id, status: out.status, restaurant: out.restaurant.name, total: out.total, eta_minutes: out.eta_minutes, can_cancel: out.can_cancel };
+  if (out.order_id) return { order_id: out.order_id, status: STATUS_WORDS[out.status] ?? out.status, restaurant: out.restaurant.name, total: out.total, eta_minutes: out.eta_minutes, can_cancel: out.can_cancel };
   return out;
 }
 

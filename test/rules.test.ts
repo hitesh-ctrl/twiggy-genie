@@ -119,9 +119,15 @@ describe('model fallback', () => {
 });
 
 describe('reply check', () => {
-  const facts = { amounts: new Set<number>(), cartChanged: false, cartEmpty: false, wantsEdit: false, sawOrder: false };
+  const facts = { amounts: new Set<number>(), cartChanged: false, cartEmpty: false, wantsEdit: false, orderStatus: null as string | null };
   it('refuses a claim that an order was placed, unless a tool returned that order', () => {
     expect(findProblem('Great! Your order is set.', facts)).toMatch(/cannot place orders/);
-    expect(findProblem('Your order is on its way.', { ...facts, sawOrder: true })).toBeNull();
+    expect(findProblem('Your order is on its way.', { ...facts, orderStatus: 'OUT_FOR_DELIVERY' })).toBeNull();
+  });
+  it('refuses a delivery status that is ahead of the real one, and internal ids', () => {
+    const accepted = { ...facts, orderStatus: 'ACCEPTED' };
+    expect(findProblem('Your order is accepted and is on its way.', accepted)).toMatch(/It is not/);
+    expect(findProblem('Your order is accepted. It is not on its way yet.', accepted)).toBeNull();
+    expect(findProblem('Order ord_8d7ae5 is accepted.', accepted)).toMatch(/internal order id/);
   });
 });

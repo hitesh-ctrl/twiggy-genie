@@ -106,8 +106,9 @@ The first runs with real models passed 5 of 6 intents, and reading the transcrip
 | Groq rejected a reply that skipped the required search, in an error the code did not recognise, so the user saw "Something went wrong". | `correctable` in `genie.ts` recognises it and tries once more. |
 | The live chat failed on "something spicy under 300, no peanuts". The model sent `null` for search fields it did not need, and Groq rejected the call. | Genie's tool schemas accept `null` for optional fields, and `withoutNulls` drops them. |
 | After a failed turn, a "yes" was answered with "Your order is set". Nothing had been ordered. | A yes without a waiting preview shows the bill again, and `check.ts` refuses the claim. |
+| Asked "where is my order", Genie said "on its way" when the restaurant had only accepted it. | The model now gets the status in plain words, and `check.ts` refuses a status ahead of the real one. |
 
-The first full run passed 36 of 40 and the run after these changes passed 40. The prompt already asked for the right behaviour in the first three cases. The fix that held was a check in code.
+The first full run passed 36 of 40, and a run after all but the last of these changes passed 40. The prompt already asked for the right behaviour in the first three cases. The fix that held was a check in code.
 
 ### Order simulator without a background process
 
