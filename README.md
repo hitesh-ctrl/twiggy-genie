@@ -245,4 +245,5 @@ Vercel and Neon both have a free plan that is enough.
 | Code, tests, eval script, web design, banner and these documents | Claude Code (Claude Opus 5.6) | Written by Claude from the brief and the dataset, in one project thread |
 | Technical decisions | Claude Code | Proposed by Claude: the stack, the confirmation design, time-based order status, the model fallback |
 | Product direction, choice of LLM provider, repository | Author | Decided by the author |
+| Voice check on the live app | Author | Spoke to Genie with their own microphone, and it worked |
 | Genie's replies at run time | Models on Groq, with Gemini as backup | See `LLM_MODELS` in `.env.example` |
